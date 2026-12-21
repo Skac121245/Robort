@@ -1,5 +1,24 @@
 {
     "fieldImage": "images/reefscapefield.png",
+    "points": {
+      "auto": {
+        "scored": 7,
+        "taxi": 3
+      },
+      "teleop": {
+        "Coral Level 1": 2,
+        "Coral Level 2": 3,
+        "Coral Level 3": 4,
+        "Coral Level 4": 5,
+        "Algae in Processor": 6,
+        "Algae in Net": 4
+      },
+      "climb": {
+        "Park": 2,
+        "Shallow": 6,
+        "Deep": 12
+      }
+    },
     "buttonPositions": {
       "field": {
         "positions": {

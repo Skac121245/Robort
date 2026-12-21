@@ -1,5 +1,16 @@
 {
   "fieldImage": "images/.png",
+  "points": {
+    "auto": {
+      "scored": 0
+    },
+    "teleop": {
+      "": 0
+    },
+    "climb": {
+      "": 0
+    }
+  },
   "buttonPositions": {
     "field": {
       "positions": {

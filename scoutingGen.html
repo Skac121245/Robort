@@ -530,9 +530,12 @@ $('#highlightTeamSelect').change(function() {
     // Fetch matches from The Blue Alliance API
     function fetchMatches(eventCode, teamsPerMatch) {
         if ($('#fetchMatchesButton').text() === 'Fetch Matches from Upload') {
-        var matches = JSON.parse(localStorage.getItem('uploadedMatches'));
+        // Same as the online path: quals only, in match order
+        var matches = JSON.parse(localStorage.getItem('uploadedMatches'))
+            .filter(m => m.comp_level === 'qm')
+            .sort((a, b) => a.match_number - b.match_number);
         let feasible = checkFeasibility(
-            matches.filter(m => m.comp_level === 'qm'),
+            matches,
             teamsPerMatch,
             parseInt($('#teamAppearances').val(), 10)
         );

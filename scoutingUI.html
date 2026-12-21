@@ -36,7 +36,13 @@
             /* Adjust based on your actual need */
             position: fixed;
             right: 20px;
+            /* Let the pen reach the canvas underneath; only the buttons take clicks */
+            pointer-events: none;
 
+        }
+
+        #field button {
+            pointer-events: auto;
         }
 
         iframe {
@@ -538,8 +544,8 @@ function exportLog(e) {
         var reloadCheck = 0;
         var compOption = localStorage.getItem('compOption');
         if (!compOption) { 
-            compOption = "Reefscape"; // This should be set to the latest competition
-            localStorage.setItem('compOption', "Reefscape"); // This should be set to the latest competition
+            compOption = "Rebuilt"; // This should be set to the latest competition
+            localStorage.setItem('compOption', "Rebuilt"); // This should be set to the latest competition
           }
         const configPath = `dashboard/${compOption}.json`;
         function toggleNotesMode(){
@@ -565,8 +571,8 @@ function exportLog(e) {
       // Use the loaded configuration to set up your UI.
       const fieldIframe = document.getElementById("field-canvas");
 
-// Add an event listener for when the iframe finishes loading:
-fieldIframe.addEventListener("load", function() {
+// The iframe may finish loading before or after this config does, so handle both.
+function showFieldImage() {
   const iframeDoc = fieldIframe.contentDocument || fieldIframe.contentWindow.document;
   const strategyCanvas = iframeDoc.getElementById("strategyCanvas");
   if (strategyCanvas) {
@@ -581,7 +587,11 @@ fieldIframe.addEventListener("load", function() {
   } else {
     console.error("Element #strategyCanvas not found in the iframe.");
   }
-});
+}
+fieldIframe.addEventListener("load", showFieldImage);
+if (fieldIframe.contentDocument && fieldIframe.contentDocument.getElementById("strategyCanvas")) {
+  showFieldImage();
+}
 
 
       // Apply field positions
@@ -905,8 +915,14 @@ function disableOppositePositions(driverBtn) {
             reloadCheck = 1;
             const scoutingData = JSON.parse(sessionStorage.getItem('scoutingData') || '{}');
             const notes = document.getElementById('notes').value;
-           
-    scoutingData.endgameNotes = document.getElementById('notes').value;
+
+    // Save the open note to the phase it was typed in. Whole-match notes go to all three,
+    // which the database page shows as a single note.
+    if (!document.getElementById('notesModeToggle').checked) {
+        scoutingData.autoNotes = scoutingData.teleopNotes = scoutingData.endgameNotes = notes;
+    } else {
+        scoutingData[currentPhase + 'Notes'] = notes;
+    }
     sessionStorage.setItem('scoutingData', JSON.stringify(scoutingData));
             // scoutingData.push(notes);
             // Adding notes dire/////////////////////////////////////////////////////////////////////////////////////ctly to the scoutingData object
@@ -921,7 +937,6 @@ if (iframe && iframe.contentDocument) {
 } else {
     console.warn("Iframe or contentDocument not accessible.");
 }
-            scoutingData.canvasDrawing = document.getElementById('field-canvas').contentDocument.getElementById('strategyCanvas').toDataURL();
 
             if (!scoutingData) {
                 alert('No scouting data available to download!');
@@ -1005,6 +1020,7 @@ a.download = filename;
     scoutingData.notes = [];
   }
   scoutingData.notes.push(note);
+  redoStack = []; // a new action invalidates redo history
 
   // Also add this auto action to the undo/redo stack,
   // tagging it with 'auto' so your undo/redo functions can handle it.
@@ -1029,6 +1045,11 @@ a.download = filename;
                 scoutingData.autoActions = [];
             }
             scoutingData.autoActions.push({ note: note, outcome: outcome });
+            // Mark the matching undo entry so undo/redo can move the outcome with it
+            const undoEntry = (scoutingData.teleopActions || []).filter(a => a.shot_place === 'auto').pop();
+            if (undoEntry) {
+                undoEntry.outcomeSaved = true;
+            }
             sessionStorage.setItem('scoutingData', JSON.stringify(scoutingData));
 
             // Hide the outcome buttons until the next note is selected
@@ -1107,18 +1128,22 @@ function logAction(action, actionType) {
   const scoutingData = JSON.parse(sessionStorage.getItem('scoutingData'));
   // Clear redoStack because a new action invalidates redo history.
   redoStack = [];
-  if (actionType === 'pickup' || typeof scoutingData.currentActionIndex === 'undefined') {
-    // Start a new action.
+  scoutingData.teleopActions = scoutingData.teleopActions || [];
+  const waitingForResult = typeof scoutingData.currentActionIndex !== 'undefined';
+  if (actionType === 'pickup') {
+    // Start a new action; the next button says how it ended.
     scoutingData.teleopActions.push({ pickup: action, shot_place: null });
     scoutingData.currentActionIndex = scoutingData.teleopActions.length - 1;
-    if (actionType === 'pickup'){
-      showAdditionalActions();
-    }
-  } else {
-    // Update the current action.
+    showAdditionalActions();
+  } else if (!actionType && waitingForResult) {
+    // An additional action finishes the pickup that is waiting for it.
     scoutingData.teleopActions[scoutingData.currentActionIndex].shot_place = action;
     delete scoutingData.currentActionIndex;
     hideAdditionalActions();
+  } else {
+    // One-tap buttons ("Score Fuel 10x") are a complete action by themselves.
+    scoutingData.teleopActions.push({ pickup: action, shot_place: /miss$/i.test(action) ? action : 'scored', single: true });
+    delete scoutingData.currentActionIndex;
   }
   
   sessionStorage.setItem('scoutingData', JSON.stringify(scoutingData));
@@ -1201,6 +1226,7 @@ if (perPhase) {
 
 function logEndgameAction(action) {
   const scoutingData = JSON.parse(sessionStorage.getItem('scoutingData')) || {};
+  redoStack = []; // a new action invalidates redo history
   scoutingData.teleopActions = scoutingData.teleopActions || [];
   scoutingData.teleopActions.push({ pickup: action, shot_place: 'endgame' });
   
@@ -1211,6 +1237,7 @@ function logEndgameAction(action) {
   scoutingData.endgameActions.push({ action: action, outcome: null });
   sessionStorage.setItem('scoutingData', JSON.stringify(scoutingData));
   console.log(action + ' endgame action logged.');
+  updateUndoRedoButtons();
   document.getElementById('endgameOutcome').style.display = 'block';
 }
 
@@ -1309,56 +1336,75 @@ function rotateField() {
 // Undo / Redo Stuff
 
 
+// If the last action is a pickup with no result yet, wait for its result again.
+function restoreWaitingPickup(scoutingData) {
+  delete scoutingData.currentActionIndex;
+  if (currentPhase !== 'teleop') return;
+  const lastIndex = scoutingData.teleopActions.length - 1;
+  if (lastIndex >= 0 && scoutingData.teleopActions[lastIndex].shot_place === null) {
+    scoutingData.currentActionIndex = lastIndex;
+    showAdditionalActions();
+  } else {
+    hideAdditionalActions();
+  }
+}
+
 function undoAction() {
-  const scoutingData = JSON.parse(sessionStorage.getItem('scoutingData'));
+  const scoutingData = JSON.parse(sessionStorage.getItem('scoutingData')) || {};
   if (scoutingData.teleopActions && scoutingData.teleopActions.length > 0) {
     const undoneAction = scoutingData.teleopActions.pop();
-    redoStack.push(undoneAction);
-    sessionStorage.setItem('scoutingData', JSON.stringify(scoutingData));
-    
-    if (undoneAction.shot_place === 'endgame') {
-      // When undoing an endgame action, show the endgame UI again
-      document.getElementById('endgameContainer').style.display = 'block';
-      document.getElementById('endgameOutcome').style.display = 'block';
-    } else {
-      if (scoutingData.teleopActions.length > 0) {
-        const lastAction = scoutingData.teleopActions[scoutingData.teleopActions.length - 1];
-        if (!lastAction.shot_place) {
-          showAdditionalActions();
-        } else {
-          hideAdditionalActions();
-        }
-      } else {
-        hideAdditionalActions();
+    const undone = { action: undoneAction };
+
+    if (undoneAction.shot_place === 'auto') {
+      // Take the game piece and its outcome back out of the exported data too
+      undone.note = (scoutingData.notes || []).pop();
+      if (undoneAction.outcomeSaved) {
+        undone.autoAction = (scoutingData.autoActions || []).pop();
       }
+      document.getElementById('noteOutcome').style.display = 'none';
+    } else if (undoneAction.shot_place === 'endgame') {
+      undone.endgameAction = (scoutingData.endgameActions || []).pop();
+      // Show the endgame buttons again so the right one can be picked
+      document.getElementById('endgameContainer').style.display = 'block';
+      document.getElementById('endgameOutcome').style.display = 'none';
     }
-    logTemporaryMessage("Undid action: " + (undoneAction.pickup || undoneAction));
-    updateUndoRedoButtons();
+    restoreWaitingPickup(scoutingData);
+
+    redoStack.push(undone);
+    sessionStorage.setItem('scoutingData', JSON.stringify(scoutingData));
+    logTemporaryMessage("Undid action: " + undoneAction.pickup);
   } else {
     logTemporaryMessage("No actions to undo.");
-    updateUndoRedoButtons();
   }
+  updateUndoRedoButtons();
 }
 
 function redoAction() {
   if (redoStack.length > 0) {
-    const action = redoStack.pop();
-    const scoutingData = JSON.parse(sessionStorage.getItem('scoutingData'));
+    const undone = redoStack.pop();
+    const action = undone.action;
+    const scoutingData = JSON.parse(sessionStorage.getItem('scoutingData')) || {};
     scoutingData.teleopActions = scoutingData.teleopActions || [];
     scoutingData.teleopActions.push(action);
-    sessionStorage.setItem('scoutingData', JSON.stringify(scoutingData));
-    
-    if (action.shot_place === 'endgame') {
-      document.getElementById('endgameContainer').style.display = 'block';
-      document.getElementById('endgameOutcome').style.display = 'block';
-    } else {
-      if (!action.shot_place) {
-         showAdditionalActions();
+
+    if (action.shot_place === 'auto') {
+      (scoutingData.notes = scoutingData.notes || []).push(undone.note);
+      if (undone.autoAction) {
+        (scoutingData.autoActions = scoutingData.autoActions || []).push(undone.autoAction);
       } else {
-         hideAdditionalActions();
+        sessionStorage.setItem('currentNote', undone.note);
+        document.getElementById('noteOutcome').style.display = 'block';
       }
+    } else if (action.shot_place === 'endgame') {
+      (scoutingData.endgameActions = scoutingData.endgameActions || []).push(undone.endgameAction);
+      const finished = undone.endgameAction && undone.endgameAction.outcome;
+      document.getElementById('endgameContainer').style.display = finished ? 'none' : 'block';
+      document.getElementById('endgameOutcome').style.display = finished ? 'none' : 'block';
     }
-    logTemporaryMessage("Redid action: " + (action.pickup || action));
+    restoreWaitingPickup(scoutingData);
+
+    sessionStorage.setItem('scoutingData', JSON.stringify(scoutingData));
+    logTemporaryMessage("Redid action: " + action.pickup);
   } else {
     logTemporaryMessage("No actions to redo.");
   }
@@ -1445,61 +1491,86 @@ function confirmRefresh() {
 }
 
 // --- AUTO-ASSIGN LOGIC ---
-        let generatedSchedule = {}; 
-        let currentAutoMatch = 1;
+        // Saved in localStorage so the schedule, laptop and match survive the reload between matches.
+        const AUTO_ASSIGN_KEY = 'autoAssign';
+        const autoAssign = Object.assign(
+            { enabled: false, match: 1, laptop: 0, schedule: {}, eventCode: '', teamsPerMatch: 6, maxAppearances: 12, exclude: '' },
+            JSON.parse(localStorage.getItem(AUTO_ASSIGN_KEY) || '{}')
+        );
+
+        function saveAutoAssign() {
+            localStorage.setItem(AUTO_ASSIGN_KEY, JSON.stringify(autoAssign));
+        }
+
+        function fillLaptopDropdown() {
+            const scouterSelect = document.getElementById('scouterId');
+            scouterSelect.innerHTML = '';
+            for (let i = 0; i < autoAssign.teamsPerMatch; i++) {
+                scouterSelect.innerHTML += `<option value="${i}">Laptop ${i + 1}</option>`;
+            }
+            if (autoAssign.laptop >= autoAssign.teamsPerMatch) autoAssign.laptop = 0;
+            scouterSelect.value = autoAssign.laptop;
+        }
+
+        document.addEventListener('DOMContentLoaded', function() {
+            document.getElementById('cfgEventCode').value = autoAssign.eventCode || localStorage.getItem('eventCode') || '';
+            document.getElementById('cfgTeams').value = autoAssign.teamsPerMatch;
+            document.getElementById('cfgApp').value = autoAssign.maxAppearances;
+            document.getElementById('cfgExclude').value = autoAssign.exclude;
+            if (Object.keys(autoAssign.schedule).length > 0) fillLaptopDropdown();
+            if (autoAssign.enabled) {
+                document.getElementById('autoAssignToggle').checked = true;
+                toggleAutoAssign();
+            }
+        });
 
         function toggleAutoAssign() {
             const isAuto = document.getElementById('autoAssignToggle').checked;
             const teamInput = document.getElementById('teamNumber');
             const matchInput = document.getElementById('matchNumber');
-            const settings = document.getElementById('autoSettings');
 
+            autoAssign.enabled = isAuto;
+            saveAutoAssign();
+
+            teamInput.readOnly = isAuto;
+            matchInput.readOnly = isAuto;
+            teamInput.style.backgroundColor = isAuto ? '#d3d3d3' : ''; // Grey out
+            matchInput.style.backgroundColor = isAuto ? '#d3d3d3' : ''; // Grey out
+            document.getElementById('autoSettings').style.display = isAuto ? 'inline-block' : 'none';
             if (isAuto) {
-                teamInput.readOnly = true;
-                matchInput.readOnly = true;
-                teamInput.style.backgroundColor = '#d3d3d3'; // Grey out
-                matchInput.style.backgroundColor = '#d3d3d3'; // Grey out
-                settings.style.display = 'inline-block';
                 updateAutoAssign();
             } else {
-                teamInput.readOnly = false;
-                matchInput.readOnly = false;
-                teamInput.style.backgroundColor = '';
-                matchInput.style.backgroundColor = '';
-                settings.style.display = 'none';
+                teamInput.placeholder = 'Team Number';
             }
         }
 
         function updateAutoAssign() {
             if (!document.getElementById('autoAssignToggle').checked) return;
-            const matchInput = document.getElementById('matchNumber');
             const teamInput = document.getElementById('teamNumber');
-            const scouterIdx = parseInt(document.getElementById('scouterId').value, 10);
+            autoAssign.laptop = parseInt(document.getElementById('scouterId').value, 10) || 0;
+            saveAutoAssign();
 
-            matchInput.value = currentAutoMatch;
-
-            // If schedule exists for this match, populate the team box
-            if (generatedSchedule[currentAutoMatch] && generatedSchedule[currentAutoMatch][scouterIdx]) {
-                teamInput.value = generatedSchedule[currentAutoMatch][scouterIdx];
-            } else {
-                teamInput.value = 'N/A';
-            }
+            document.getElementById('matchNumber').value = autoAssign.match;
+            const teams = autoAssign.schedule[autoAssign.match] || [];
+            teamInput.value = teams[autoAssign.laptop] || '';
+            teamInput.placeholder = 'No team'; // number inputs can't hold text like "N/A"
         }
 
-        function nextAutoMatch() { currentAutoMatch++; updateAutoAssign(); }
-        function prevAutoMatch() { if(currentAutoMatch > 1) { currentAutoMatch--; updateAutoAssign(); } }
+        function nextAutoMatch() { autoAssign.match++; updateAutoAssign(); }
+        function prevAutoMatch() { if (autoAssign.match > 1) { autoAssign.match--; updateAutoAssign(); } }
 
         function openConfigModal() { document.getElementById('configModal').style.display = 'block'; }
         function closeConfigModal() { document.getElementById('configModal').style.display = 'none'; }
 
         function generateSchedule() {
-            const eventCode = document.getElementById('cfgEventCode').value;
+            const eventCode = document.getElementById('cfgEventCode').value.trim().toLowerCase();
             const teamsPerMatch = parseInt(document.getElementById('cfgTeams').value, 10);
             const maxApp = parseInt(document.getElementById('cfgApp').value, 10);
+            const exclude = document.getElementById('cfgExclude').value.split(',').map(t => t.trim()).filter(t => t);
             const statusText = document.getElementById('configStatus');
 
-            if (!eventCode) {
-                statusText.innerText = "Please enter an Event Code.";
+            if (!eventCode || !(teamsPerMatch > 0) || !(maxApp > 0)) {
+                statusText.innerText = "Please enter an Event Code, Teams per Match and Max Appearances.";
                 return;
             }
 
@@ -1508,40 +1579,48 @@ function confirmRefresh() {
             fetch(`https://www.thebluealliance.com/api/v3/event/${eventCode}/matches/simple`, {
                 headers: { 'X-TBA-Auth-Key': 'J43Af3iggAp3XBvsVaGm5Hbc7IlK6XR8W8WxQhLDlPiQbv6BbW8LWDvVg8Zj9fCV' }
             })
-            .then(res => res.json())
+            .then(res => {
+                if (!res.ok) throw new Error('Invalid Event Code');
+                return res.json();
+            })
             .then(data => {
-                let qm = data.filter(m => m.comp_level === 'qm').sort((a,b) => a.match_number - b.match_number);
-                let appearanceCount = {};
-                generatedSchedule = {};
-
-                // Count-Based Sorting Algorithm
-                qm.forEach(match => {
-                    let teams = match.alliances.red.team_keys.concat(match.alliances.blue.team_keys).map(t => t.replace('frc',''));
-                    
-                    let potentialTeams = teams.filter(t => (appearanceCount[t]||0) < maxApp);
-                    potentialTeams.sort((a,b) => (appearanceCount[a]||0) - (appearanceCount[b]||0));
-
-                    let picked = [];
-                    for(let i=0; i<potentialTeams.length && picked.length < teamsPerMatch; i++) {
-                        let t = potentialTeams[i];
-                        appearanceCount[t] = (appearanceCount[t]||0) + 1;
-                        picked.push(t);
-                    }
-                    generatedSchedule[match.match_number] = picked;
-                });
-
-                // Update Laptop Dropdown
-                const scouterSelect = document.getElementById('scouterId');
-                scouterSelect.innerHTML = '';
-                for(let i=0; i < teamsPerMatch; i++) {
-                    scouterSelect.innerHTML += `<option value="${i}">Laptop ${i+1}</option>`;
+                // Same rules as the Scouting Generator, so the laptops match the printed list:
+                // quals only, and matches with an excluded team are skipped.
+                const teamsIn = match => match.alliances.red.team_keys.concat(match.alliances.blue.team_keys).map(t => t.replace('frc', ''));
+                const quals = data.filter(m => m.comp_level === 'qm')
+                    .sort((a, b) => a.match_number - b.match_number)
+                    .filter(m => !teamsIn(m).some(t => exclude.includes(t)));
+                if (quals.length === 0) {
+                    statusText.innerText = "No qualification matches found for that event yet.";
+                    return;
                 }
 
-                statusText.innerText = "Success! Close modal to begin.";
+                // Count-Based Sorting Algorithm
+                const appearanceCount = {};
+                const schedule = {};
+                quals.forEach(match => {
+                    const picked = teamsIn(match)
+                        .filter(t => (appearanceCount[t] || 0) < maxApp)
+                        .sort((a, b) => (appearanceCount[a] || 0) - (appearanceCount[b] || 0))
+                        .slice(0, teamsPerMatch);
+                    picked.forEach(t => { appearanceCount[t] = (appearanceCount[t] || 0) + 1; });
+                    schedule[match.match_number] = picked;
+                });
+
+                Object.assign(autoAssign, { schedule, eventCode, teamsPerMatch, maxAppearances: maxApp, exclude: exclude.join(', '), match: 1 });
+                fillLaptopDropdown();
+                saveAutoAssign();
                 updateAutoAssign();
+
+                const allTeams = new Set(quals.flatMap(teamsIn));
+                const fewest = Math.min(...[...allTeams].map(t => appearanceCount[t] || 0));
+                statusText.innerText = `Success! ${quals.length} matches; every team is scouted at least ${fewest} time${fewest === 1 ? '' : 's'}. Close to begin.`
+                    + (fewest === 0 ? " Warning: some teams are never scouted. Raise Teams per Match." : "");
             })
             .catch(err => {
-                statusText.innerText = "Failed to fetch data.";
+                statusText.innerText = err.message === 'Invalid Event Code'
+                    ? "Event code not found."
+                    : "Failed to fetch data. Check your internet connection.";
             });
         }
     </script>
@@ -1555,6 +1634,9 @@ function confirmRefresh() {
         </div>
         <div style="margin-bottom: 15px;">
             <label>Max Appearances: <input type="number" id="cfgApp" min="1" max="12" value="12" style="width: 100%;"></label>
+        </div>
+        <div style="margin-bottom: 15px;">
+            <label>Skip matches with these teams: <input type="text" id="cfgExclude" placeholder="e.g. 2423, 254" style="width: 100%;"></label>
         </div>
         <button onclick="generateSchedule()" style="background-color:#28a745; color:white; border:none; padding:8px 12px; cursor:pointer;">Fetch & Generate</button>
         <button onclick="closeConfigModal()" style="background-color:#6c757d; color:white; border:none; padding:8px 12px; cursor:pointer;">Close</button>

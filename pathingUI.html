@@ -228,7 +228,7 @@ document.getElementById('toggleEraser').addEventListener('click', function() {
 }
 
   // Assuming compOption is set correctly in localStorage.
-  var compOption = localStorage.getItem('compOption');
+  var compOption = localStorage.getItem('compOption') || 'Rebuilt';
   const configUrl = `dashboard/${compOption}.json`;
 
   function saveCanvas() {

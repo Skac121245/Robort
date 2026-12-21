@@ -998,41 +998,48 @@ div.modal-body, #warningModalLabel.modal-title {
                 return response.json();
             })
             .then((responseData) => {
-                 apiData = responseData;
-                writeMatchResults(apiData);
-                highlightCells();
-                isDataLoaded = true;
-                apiData = JSON.parse(apiData);
-                localStorage.setItem('ApiDataUploaded', apiData)
-            })
-            .catch((error) => {
-                dataArray = JSON.parse(ApiDataUploaded);
-                const firstOccurrence = dataArray.find(entry => entry.hasOwnProperty('event_key'));
-                if (!firstOccurrence) {
-                    const errorMsg = document.createElement("div");
-                errorMsg.textContent = "Invalid Event Code. Please try again.";
+                const saved = readSavedMatches(eventCode);
+                // An event with no schedule posted yet returns an empty list; keep an uploaded one if there is one
+                showMatches(responseData.length === 0 && saved ? saved : responseData);
+                if (responseData.length > 0) {
+                    // Keep a copy for when the venue has no internet
+                    localStorage.setItem('ApiDataUploaded', JSON.stringify(responseData));
+                }
+            }, (error) => {
+                const saved = readSavedMatches(eventCode);
+                if (saved) {
+                    showMatches(saved);
+                    return;
+                }
+                const errorMsg = document.createElement("div");
+                errorMsg.textContent = !eventCode
+                    ? "No event code set yet. Add one in Configure."
+                    : error.message === 'Invalid Event Code'
+                    ? "Invalid Event Code. Please try again."
+                    : "Couldn't load matches. Check your internet connection. Matches are saved for offline use after they load once.";
                 errorMsg.className = "alert alert-danger";
                 document.getElementById("matchesTableContainer").innerHTML = ''; // Clear previous data/messages
                 document.getElementById("matchesTableContainer").appendChild(errorMsg);
-                return;
-                }
-                if((ApiDataUploaded != null || ApiDataUploaded != "" || ApiDataUploaded != "[]") && (eventCode == (firstOccurrence.event_key))) {
-                            // console.log(ApiDataUploaded);
-                            apiData = JSON.parse(ApiDataUploaded);
-                            // clearPreviousData();
-                            writeMatchResults(apiData);
-                            highlightCells();
-                        } 
-                        // else {
-        //         const errorMsg = document.createElement("div");
-        //         errorMsg.textContent = "Invalid Event Code. Please try again.";
-        //         errorMsg.className = "alert alert-danger";
-        //         document.getElementById("matchesTableContainer").innerHTML = ''; // Clear previous data/messages
-        //         document.getElementById("matchesTableContainer").appendChild(errorMsg);
-        // }
-    });
+            });
         }
-        
+
+        function showMatches(data) {
+            apiData = data;
+            writeMatchResults(apiData);
+            highlightCells();
+            isDataLoaded = true;
+        }
+
+        // The saved matches, only if they belong to this event
+        function readSavedMatches(eventCode) {
+            try {
+                const saved = JSON.parse(localStorage.getItem('ApiDataUploaded'));
+                return Array.isArray(saved) && saved.length > 0 && saved[0].event_key === eventCode ? saved : null;
+            } catch (error) {
+                return null;
+            }
+        }
+
     //     function writeMatchResults(data) {
     //         data.sort((a, b) => {
     //     const order = ["qm", "qf", "sf", "f"];
@@ -1394,9 +1401,9 @@ document.getElementById("teamHighlight").addEventListener("change", highlightCel
 
         function getTimeRemaining() {
             const now = new Date();
-            const nextKickoffDate = new Date('January 3, 2026 12:00:00');
+            const nextKickoffDate = new Date('2027-01-09T12:00:00-05:00'); // Update this every season (noon Eastern)
             // const nextKickoffDate = new Date();
-            let delta = Math.abs(nextKickoffDate - now) / 1000;
+            let delta = Math.max(0, nextKickoffDate - now) / 1000;
 
             const days = Math.floor(delta / 86400);
             delta -= days * 86400;
@@ -1460,7 +1467,8 @@ document.getElementById("teamHighlight").addEventListener("change", highlightCel
 
             if (t.total <= 0) {
                 clearInterval(timeinterval);
-                confetti({
+                // confetti comes from the internet, so it is missing at offline venues
+                if (typeof confetti === 'function') confetti({
                 particleCount: 50,
                  spread: 70,
                  origin: { y: 0.6 },
@@ -1503,7 +1511,7 @@ function showModalAndConfetti() {
         return; // Exit if the modal is already displayed
     }
     modal.style.display = 'block';
-    confetti();
+    if (typeof confetti === 'function') confetti();
 }
 
 
@@ -1676,8 +1684,8 @@ function updateTeamDropdowns() {
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    // For team cells (columns 5 to 10)
-    for (let j = 5; j <= 10; j++) {
+    // For team cells (columns 4 to 9; column 10 is the Remove button)
+    for (let j = 4; j <= 9; j++) {
       const teamSelect = row.cells[j].querySelector('select');
       const selectedValue = teamSelect.value;
       teamSelect.innerHTML = ''; // Clear existing options
@@ -1778,7 +1786,8 @@ function updateJSONOutput() {
       },
       comp_level: comp_level,
       event_key: matchCode,
-      key: `${matchCode}_${comp_level}${match_number}`,
+      // Same format as The Blue Alliance: 2025matb_qm12, 2025matb_sf3m1, 2025matb_f1m2
+      key: `${matchCode}_${comp_level}` + (comp_level === 'qm' ? match_number : `${set_number}m${match_number}`),
       match_number: match_number,
       predicted_time: estimatedStartTimeUnix,
       set_number: set_number,
@@ -1952,7 +1961,8 @@ function populateEditInterface(data) {
     startTimeInput.className = 'form-control';
     if (matchData.predicted_time) {
       const date = new Date(matchData.predicted_time * 1000);
-      startTimeInput.value = date.toISOString().slice(0, 16);
+      // datetime-local expects local time, but toISOString() gives UTC
+      startTimeInput.value = new Date(date - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     }
     startTimeCell.appendChild(startTimeInput);
 

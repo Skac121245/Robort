@@ -664,9 +664,7 @@
           return;
         }
 
-        clearCanvas();
-        drawTeams(blueTeams.map(team => `frc${team}`), bluePositions, 'blue');
-        drawTeams(redTeams.map(team => `frc${team}`), redPositions, 'red');
+        showTeams(blueTeams.map(team => `frc${team}`), redTeams.map(team => `frc${team}`));
       });
 
       document.addEventListener('DOMContentLoaded', function () {
@@ -692,7 +690,7 @@
       document.getElementById('saveCanvas').addEventListener('click', function () {
         const canvas = isAuto ? document.getElementById('autoCanvas') : document.getElementById('teleopCanvas');
         const backgroundImage = new Image();
-        backgroundImage.src = isAuto ? "images/rebuilt_field.png" : "images/rebuilt_field.png";
+        backgroundImage.src = fieldImage(false);
 
         const fileName = `${isAuto ? 'autonomous' : 'teleop'}-${selectedMatchKey}-canvas.png`;
 
@@ -734,19 +732,8 @@
       }
 
       document.getElementById('toggleEraser').addEventListener('click', function () {
-        eraserEnabled = !eraserEnabled;
-        if (isAuto) {
-          ctx = ctxAuto;
-        } else {
-          ctx = ctxTeleop;
-        }
-        if (eraserEnabled) {
-          ctx.globalCompositeOperation = 'destination-out';
-          this.textContent = 'Switch to Pen';
-        } else {
-          ctx.globalCompositeOperation = 'source-over';
-          this.textContent = 'Toggle Eraser';
-        }
+        eraserEnabled = !eraserEnabled; // draw() applies it, so it works on both tabs
+        this.textContent = eraserEnabled ? 'Switch to Pen' : 'Toggle Eraser';
       });
 
       window.addEventListener("load", onPageLoad);
@@ -784,9 +771,9 @@
       setupCanvas();
 
       function onPageLoad() {
-        // Always start on auto
-        isAuto = true;
-        switchTabs(); // ensures teleop is hidden first
+        // Always start on auto. switchTabs() flips whichever tab is showing, so hide auto first.
+        canvasAuto.style.display = 'none';
+        switchTabs();
       }
 
       function switchTabs() {
@@ -808,6 +795,7 @@
       function redrawTeamNumbers() {
         let ctx = isAuto ? ctxAuto : ctxTeleop;
         let teamPositions = isAuto ? teamPositionsAuto : teamPositionsTeleop;
+        ctx.globalCompositeOperation = 'source-over';
 
         teamPositions.forEach(team => {
           ctx.fillStyle = team.color;
@@ -912,6 +900,7 @@
       function draw(x, y) {
         let ctx = isAuto ? ctxAuto : ctxTeleop;
         let canvas = isAuto ? canvasAuto : canvasTeleop;
+        ctx.globalCompositeOperation = eraserEnabled ? 'destination-out' : 'source-over';
         ctx.lineWidth = eraserEnabled ? 50 : 4;
         ctx.lineCap = 'round';
         ctx.strokeStyle = eraserEnabled ? 'rgba(0,0,0,1)' : drawColor;
@@ -973,9 +962,13 @@
         matches.forEach(match => {
           const option = document.createElement('option');
           option.value = match.key;
-          option.textContent = `${match.comp_level.toUpperCase()} Match ${match.match_number}`;
+          // Every semifinal is match 1 of its own set, so number those by set
+          const number = match.comp_level === 'sf' ? match.set_number : match.match_number;
+          option.textContent = `${match.comp_level.toUpperCase()} Match ${number}`;
           matchSelect.appendChild(option);
         });
+        // The first match is already selected, so no change event will fire for it
+        if (matches.length > 0) displayTeamsForSelectedMatch();
       }
 
       function displayTeamsForSelectedMatch() {
@@ -986,19 +979,21 @@
           return;
         }
 
-        clearCanvas();
+        showTeams(selectedMatch.alliances.blue.team_keys, selectedMatch.alliances.red.team_keys);
+      }
+
+      // Clear both tabs and label them with these teams
+      function showTeams(blueKeys, redKeys) {
         teamPositionsAuto = [];
         teamPositionsTeleop = [];
-
         const originalIsAuto = isAuto;
 
-        isAuto = true;
-        drawTeams(selectedMatch.alliances.blue.team_keys, bluePositions, 'blue');
-        drawTeams(selectedMatch.alliances.red.team_keys, redPositions, 'red');
-
-        isAuto = false;
-        drawTeams(selectedMatch.alliances.blue.team_keys, bluePositions, 'blue');
-        drawTeams(selectedMatch.alliances.red.team_keys, redPositions, 'red');
+        [true, false].forEach(tab => {
+          isAuto = tab;
+          clearCanvas();
+          drawTeams(blueKeys, bluePositions, 'blue');
+          drawTeams(redKeys, redPositions, 'red');
+        });
 
         isAuto = originalIsAuto;
       }
@@ -1260,25 +1255,27 @@
     </script>
        <script>
         // Use local storage value for the game background instead of a dropdown
-        const compOption = localStorage.getItem('compOption') || 'Reefscape';
+        const compOption = localStorage.getItem('compOption') || 'Rebuilt';
         const autoCanvas = document.getElementById("autoCanvas");
         const teleopCanvas = document.getElementById("teleopCanvas");
         const body = document.body;
-        if (compOption === "Reefscape") {
-          if (localStorage.getItem('darkMode') === "true") {
-            autoCanvas.style.backgroundImage = "url('images/reefscapefielddark.png')";
-            teleopCanvas.style.backgroundImage = "url('images/reefscapefielddark.png')";
-        } else {
-          autoCanvas.style.backgroundImage = "url('images/reefscapefield.png')";
-          teleopCanvas.style.backgroundImage = "url('images/reefscapefield.png')";
+
+        // Rebuilt has no dark field image yet, so it uses the light one in both modes
+        function fieldImage(dark) {
+          const images = {
+            Rebuilt: ['images/rebuilt_field.png', 'images/rebuilt_field.png'],
+            Reefscape: ['images/reefscapefield.png', 'images/reefscapefielddark.png'],
+            Crescendo: ['images/crescendo_feild.png', 'images/crescendo_feild_dark.png']
+          };
+          return (images[compOption] || images.Rebuilt)[dark ? 1 : 0];
         }
-        } else if (localStorage.getItem('darkMode') === "true") {
-            autoCanvas.style.backgroundImage = "url('images/crescendo_feild_dark.png')";
-            teleopCanvas.style.backgroundImage = "url('images/crescendo_feild_dark.png')";
-        } else {
-          autoCanvas.style.backgroundImage = "url('images/rebuilt_field.png')";
-          teleopCanvas.style.backgroundImage = "url('images/rebuilt_field.png')";
+
+        function setFieldImage(dark) {
+          autoCanvas.style.backgroundImage = `url('${fieldImage(dark)}')`;
+          teleopCanvas.style.backgroundImage = `url('${fieldImage(dark)}')`;
         }
+
+        setFieldImage(localStorage.getItem('darkMode') === 'true');
       </script>
       <script>
         function fadeCanvasToDark(autoCanvas, teleopCanvas) {
@@ -1292,13 +1289,7 @@
       
           // 2) After 500ms, swap background images and fade back in
           setTimeout(() => {
-            if (compOption === "Reefscape") {
-              autoCanvas.style.backgroundImage = "url('images/reefscapefielddark.png')";
-              teleopCanvas.style.backgroundImage = "url('images/reefscapefielddark.png')";
-            } else {
-              autoCanvas.style.backgroundImage = "url('images/crescendo_feild_dark.png')";
-              teleopCanvas.style.backgroundImage = "url('images/crescendo_feild_dark.png')";
-            }
+            setFieldImage(true);
             autoCanvas.style.opacity = 1;
             teleopCanvas.style.opacity = 1;
           }, 250);
@@ -1313,13 +1304,7 @@
           teleopCanvas.style.opacity = 0;
       
           setTimeout(() => {
-            if (compOption === "Reefscape") {
-              autoCanvas.style.backgroundImage = "url('images/reefscapefield.png')";
-              teleopCanvas.style.backgroundImage = "url('images/reefscapefield.png')";
-            } else {
-              autoCanvas.style.backgroundImage = "url('images/rebuilt_field.png')";
-              teleopCanvas.style.backgroundImage = "url('images/rebuilt_field.png')";
-            }
+            setFieldImage(false);
             autoCanvas.style.opacity = 1;
             teleopCanvas.style.opacity = 1;
           }, 250);

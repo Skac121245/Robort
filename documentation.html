@@ -118,7 +118,7 @@ This is what a position container with the maximum possible attributes <em>could
           <span class="hljs-string">"top"</span>: <span class="hljs-string">"30%"</span>,
           <span class="hljs-string">"left"</span>: <span class="hljs-string">"50%"</span>,
           <span class="hljs-string">"name"</span>: <span class="hljs-string">"Position 3"</span>,
-          <span class="hljs-string">"hide"</span>: <span class="hljs-literal">false</span>;
+          <span class="hljs-string">"hide"</span>: <span class="hljs-literal">false</span>
         },<span class="hljs-params">...</span>
 </code></pre><p>Let&#39;s break this down line by line.</p>
 <p>The initial <strong>&quot;position1&quot;</strong> and <strong>id</strong> attribute should NEVER change. Leave these the way they are in the template.</p>
@@ -224,7 +224,7 @@ This is what a position container with the maximum possible attributes <em>could
           <span class="hljs-string">"name"</span>: <span class="hljs-string">""</span>
         },
         <span class="hljs-string">"notebtn11"</span>: {
-          <span class="hljs-string">"id"</span>: <span class="hljs-string">""</span>,
+          <span class="hljs-string">"id"</span>: <span class="hljs-string">"notebtn11"</span>,
           <span class="hljs-string">"top"</span>: <span class="hljs-string">"%"</span>,
           <span class="hljs-string">"left"</span>: <span class="hljs-string">"%"</span>,
           <span class="hljs-string">"name"</span>: <span class="hljs-string">""</span>
@@ -397,7 +397,15 @@ B) OR style them like the teleop buttons, large and off to the side. </p>
       <span class="hljs-string">"endgameActions"</span>: <span class="hljs-string">"endgameActions"</span>,
       <span class="hljs-string">"notes"</span>: <span class="hljs-string">"notes"</span>
     }
-</code></pre><p>And you&#39;re done! Wowza! You should&#39;ve created a complete dashboard at this point! Contact @teebeeYT on Discord if you have any questions :)</p>
+</code></pre><h3 id="-points">points</h3>
+<p>The <code>points</code> block at the top of the file tells the Database page what everything is worth, so averages and match predictions work for your game. Use the exact button names from the rest of the file.</p>
+<pre><code class="lang-json">"points": {
+    "auto": { "scored": 7, "taxi": 3 },
+    "teleop": { "Coral Level 4": 5, "Algae in Net": 4 },
+    "climb": { "Park": 2, "Shallow": 6, "Deep": 12 }
+}
+</code></pre><p><strong>auto</strong> uses the auto outcomes (scored, missed, taxi...), <strong>teleop</strong> uses teleop and additionalActions button names, and <strong>climb</strong> uses endgameOutcome names. Only a robot&#39;s best climb counts.</p>
+<p>And you&#39;re done! Wowza! You should&#39;ve created a complete dashboard at this point! Contact @teebeeYT on Discord if you have any questions :)</p>
 
   </div>
 
