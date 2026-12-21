@@ -11,9 +11,10 @@ jobs:
   publish:
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         # This tells GitHub to run this entire job 3 times in parallel
-        os: [macos-latest, ubuntu-latest, windows-latest]
+        os: [macos-latest, ubuntu-24.04, windows-latest]
 
     steps:
       - name: Checkout Code
