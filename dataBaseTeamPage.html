@@ -368,6 +368,7 @@
         </div>
     </div>
 
+    <script src="js/scoutingData.js"></script>
     <script>
  var compOption = localStorage.getItem('compOption');
         if (!compOption) {
@@ -483,30 +484,8 @@
             btnElem.style.display = 'none';
         }
       }
-          // Get the outcome from the match data (if it exists)
-    let outcome = "";
-    if (matchNotes && matchNotes[index] && matchNotes[index].outcome) {
-      outcome = matchNotes[index].outcome.trim().toLowerCase();
-    }
-      
     note_button.innerHTML = btnConfig.name;
-
-    if (outcome === "scored") {
-    note_button.style.backgroundColor = "green";
-    note_button.title = "Scored"
-} else if (outcome === "missed") {
-    note_button.style.backgroundColor = "red";
-    note_button.title = "Missed"
-} else if (outcome === "not picked up") {
-    note_button.style.backgroundColor = "blue";
-    note_button.title = "Not Picked Up"
-} else if (outcome === "another team got it") {
-    note_button.style.backgroundColor = "brown";
-     note_button.title = "Another Team Got It"
-} else if (outcome === "taxi") {
-  note_button.style.backgroundColor = "yellow";
-  note_button.title = "Taxi"
-}
+    paintAutoButton(note_button, data);
                 });
 
                 let teleopCycleCounter = 0
@@ -518,26 +497,10 @@
                 let teleopMiss = 0
 
 
-                    if(data.teleopActions){
-                         data.teleopActions.forEach((cycle, index) => {
-    Object.values(config.buttonPositions.teleop).forEach(teleopConfig => {
-        if (cycle.pickup.trim() === teleopConfig.name && cycle.shot_place) {
-        if(cycle.shot_place != "Miss") {
-            teleopCycleCounter += 1;
-        }
-    }
-    });
+                const teleopActions = getTeleopActions(data, config);
+                teleopCycleCounter = countCycles(teleopActions);
+                document.getElementById('outOfAuto').textContent = teleopActions.length > 0 ? teleopActions[0].pickup : '';
 
-                            
-
-                     if (index == 0){
-                        document.getElementById('outOfAuto').textContent = cycle.pickup;
-                     } 
-
-                    
-                        
-                })
-          }
 // --- CUSTOM TELEOP ATTRIBUTES COUNTING ---
 // Create an object to hold the counts.
 const customCounts = {};
@@ -565,21 +528,10 @@ if (config.buttonPositions.teleop) {
   }
 }
 
-// 3. Loop through the teleop actions from the scouting JSON and tally if they match (case-insensitive).
-if (data.teleopActions && Array.isArray(data.teleopActions)) {
-  data.teleopActions.forEach(action => {
-    for (let attr in customCounts) {
-      if (
-        (action.pickup && action.pickup.toLowerCase() === attr.toLowerCase()) ||
-        (action.shot_place && action.shot_place.toLowerCase() === attr.toLowerCase())
-      ) {
-        console.log("Custom match found for:", attr, action);
-        customCounts[attr]++;
-      }
-    }
-  });
+// 3. Count how often each one was used.
+for (let attr in customCounts) {
+  customCounts[attr] = countAction(teleopActions, attr);
 }
-
 console.log("Custom Teleop Attribute Counts:", customCounts);
 
 // 4. Update the UI. (Make sure you have a container with id "customAttributesContainer".)
@@ -674,12 +626,8 @@ if (data.endgameActions && Array.isArray(data.endgameActions)) {
                 //     }
 
                 // })}
-                const buttons = document.querySelectorAll("button");
-buttons.forEach(btn => {
-  if (btn.textContent.trim() === data.robotPosition) {
-    btn.style.display = "inline";
-  }
-});
+                showPickedButton(data.robotPosition, config);
+                showPickedButton(data.driverStation, config);
                 document.getElementById('autoContainer').classList.remove('hidden');
                 document.getElementById('autoContainer').style.display = "flex"
                 document.getElementById('teleopContainer').classList.remove('hidden');
@@ -688,12 +636,7 @@ buttons.forEach(btn => {
                 document.getElementById('endgameContainer').style.display = "flex"
 
                 console.log(data.driverStation)
-                buttons.forEach(btn => {
-  if (btn.textContent.trim() === data.driverStation) {
-    btn.style.display = "inline";
-  }
-});
-if (data.teleopActions && data.teleopActions.length > 0 && teleopCycleCounter === 0) {
+if (teleopActions.length > 0 && teleopCycleCounter === 0) {
   console.warn("No complete cycles recorded. It looks like the teleop actions did not match any expected configuration. Please verify that the correct game code is selected in settings and that your JSON values match the configuration.");
 alert("No complete cycles were recorded, potentially due to a game code mismatch. Please verify that the correct game code is selected in settings.");
 }
@@ -702,8 +645,6 @@ alert("No complete cycles were recorded, potentially due to a game code mismatch
                 // document.getElementById("noteAttemps").textContent = teleopNoteCounter;
                 // document.getElementById("notesScored").textContent = teleopNoteScore;
                 // document.getElementById("ratio").textContent = teleopNoteScore + "/" + teleopNoteCounter;
-                document.getElementById("speakerNotes").textContent = teleopSpeaker;
-                document.getElementById("ampNotes").textContent = teleopAmp;
 
 
                 document.getElementById('teamDisplay').classList.remove('hidden');

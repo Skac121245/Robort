@@ -1,5 +1,21 @@
 {
   "fieldImage": "images/rebuilt_field.png",
+  "points": {
+    "auto": {
+      "scored": 1
+    },
+    "teleop": {
+      "Score Fuel 10x": 10,
+      "Score Fuel 5x": 5,
+      "Score Fuel 3x": 3,
+      "Score Fuel 1x": 1
+    },
+    "climb": {
+      "Tower L1": 10,
+      "Tower L2": 20,
+      "Tower L3": 30
+    }
+  },
   "buttonPositions": {
     "field": {
       "positions": {

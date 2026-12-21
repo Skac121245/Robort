@@ -628,6 +628,7 @@ body.bg-dark .dropdown-menu {
                 alert('Event code saved.');
             });
 
+            document.getElementById('compOption').value = localStorage.getItem('compOption') || 'Rebuilt'; // show the saved game
             document.getElementById('compForm').addEventListener('submit', function(e) {
                 e.preventDefault();
                 const compOption = document.getElementById('compOption').value;

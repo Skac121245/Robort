@@ -10,6 +10,7 @@
 
   <!-- (Optional) jQuery (for Bootstrap Toggler, if needed) -->
   <script src="jquery-3.3.1.slim.min.js"></script>
+  <script src="js/scoutingData.js"></script>
 
   <style>
     /* General Styles */
@@ -767,56 +768,18 @@
     // ===============
     // SCORING DETAILS
     // ===============
-    // 1) AUTO: if outcome != 'missed', +7 points each action
-    function getAutoPoints(data) {
-      let total = 0;
-      if (!data.autoActions || !Array.isArray(data.autoActions)) return 0;
-      data.autoActions.forEach(action => {
-        const outcome = (action.outcome || "").toLowerCase();
-        if (outcome !== "missed") {
-          total += 7;
-        }
-      });
-      return total;
-    }
+    // Point values come from the "points" block in dashboard/<game>.json,
+    // so averages, EPA and predictions follow the game selected in Configure.
+    const selectedGame = localStorage.getItem('compOption') || 'Rebuilt';
+    let dashboardConfig = null;
+    fetch(`dashboard/${selectedGame}.json`)
+      .then(response => response.json())
+      .then(config => { dashboardConfig = config; })
+      .catch(error => console.error('Could not load point values:', error));
 
-    // 2) TELEOP: "Coral Level 4" => 5, "Level 3" =>4, "Level 2" =>3, "Level 1" =>1, "miss" =>0
-    function getTeleopPoints(data) {
-      let total = 0;
-      if (!data.teleopActions || !Array.isArray(data.teleopActions)) return 0;
-      data.teleopActions.forEach(action => {
-        const shotPlace = (action.shot_place || "").toLowerCase();
-        if (shotPlace === "coral level 4") {
-          total += 5;
-        } else if (shotPlace === "coral level 3") {
-          total += 4;
-        } else if (shotPlace === "coral level 2") {
-          total += 3;
-        } else if (shotPlace === "coral level 1") {
-          total += 1;
-        }
-        // "miss" => 0
-      });
-      return total;
-    }
-
-    // 3) ENDGAME: "deep" =>12, "shallow" =>6, "park" =>2
-    function getEndgamePoints(data) {
-      let total = 0;
-      if (!data.endgameActions || !Array.isArray(data.endgameActions)) return 0;
-      data.endgameActions.forEach(action => {
-        const outcome = (action.outcome || "").toLowerCase();
-        const act     = (action.action   || "").toLowerCase();
-        if (outcome.includes("deep") || act.includes("deep")) {
-          total += 12;
-        } else if (outcome.includes("shallow") || act.includes("shallow")) {
-          total += 6;
-        } else if (outcome.includes("park") || act.includes("park")) {
-          total += 2;
-        }
-      });
-      return total;
-    }
+    function getAutoPoints(data)    { return getMatchPoints(data, dashboardConfig).auto; }
+    function getTeleopPoints(data)  { return getMatchPoints(data, dashboardConfig).teleop; }
+    function getEndgamePoints(data) { return getMatchPoints(data, dashboardConfig).endgame; }
 
     // Simple average function
     function average(arr) {
@@ -988,7 +951,7 @@
         showTeamHomePage(data.teamNumber);
       };
 
-      let compOption = localStorage.getItem('compOption');
+      const compOption = selectedGame;
       const configPath = `dashboard/${compOption}.json`;
 
       fetch(configPath)
@@ -1058,7 +1021,6 @@
           // Auto note/outcome color
           if (fieldPositions && fieldPositions.notes) {
             const noteConfigs = Object.values(fieldPositions.notes);
-            const matchNotes  = data.autoActions; 
             noteConfigs.forEach((note, index) => {
               const note_button = document.getElementById(note.id);
               if (!note_button) return;
@@ -1074,18 +1036,8 @@
                 note_button.style.display = "none";
               }
 
-              let outcome = "";
-              if (matchNotes && matchNotes[index] && matchNotes[index].outcome) {
-                outcome = matchNotes[index].outcome.trim().toLowerCase();
-              }
               note_button.innerHTML = note.name;
-              if (outcome === "scored") {
-                note_button.style.backgroundColor = "green";
-                note_button.title = "Scored";
-              } else if (outcome === "missed") {
-                note_button.style.backgroundColor = "red";
-                note_button.title = "Missed";
-              }
+              paintAutoButton(note_button, data);
             });
           }
 
@@ -1110,31 +1062,13 @@
           }
 
           // Show the correct driver station and robot position
-          const buttons = document.querySelectorAll("button");
-          buttons.forEach(btn => {
-            if (btn.textContent.trim() === (data.driverStation || "").trim()) {
-              btn.style.display = "inline";
-            }
-          });
-          buttons.forEach(btn => {
-            if (btn.textContent.trim() === (data.robotPosition || "").trim()) {
-              btn.style.display = "inline";
-            }
-          });
+          showPickedButton(data.driverStation, config);
+          showPickedButton(data.robotPosition, config);
 
           // Teleop logic: # cycles
-          let teleopCycleCounter = 0;
-          if (data.teleopActions && Array.isArray(data.teleopActions)) {
-            data.teleopActions.forEach((action, i) => {
-              const shot = (action.shot_place || "").toLowerCase();
-              if (shot !== "miss") {
-                teleopCycleCounter++;
-              }
-              if (i === 0) {
-                document.getElementById('outOfAuto').textContent = action.pickup || '';
-              }
-            });
-          }
+          const teleopActions = getTeleopActions(data, config);
+          const teleopCycleCounter = countCycles(teleopActions);
+          document.getElementById('outOfAuto').textContent = teleopActions.length > 0 ? teleopActions[0].pickup : '';
           document.getElementById("numOfCycles").textContent = teleopCycleCounter;
 
           // Custom teleop attributes
@@ -1155,17 +1089,10 @@
               }
             }
           }
-          if (data.teleopActions && Array.isArray(data.teleopActions)) {
-            data.teleopActions.forEach(action => {
-              const pickup = (action.pickup || "").toLowerCase();
-              const shot   = (action.shot_place || "").toLowerCase();
-              for (let attr in customCounts) {
-                if (pickup === attr.toLowerCase() || shot === attr.toLowerCase()) {
-                  customCounts[attr]++;
-                }
-              }
-            });
+          for (let attr in customCounts) {
+            customCounts[attr] = countAction(teleopActions, attr);
           }
+
           const customContainer = document.getElementById('customAttributesContainer');
           if (customContainer) {
             let html = `<h3>Custom Attributes</h3>`;
@@ -1190,7 +1117,7 @@
             }
           }
 
-          if (data.teleopActions && data.teleopActions.length > 0 && teleopCycleCounter === 0) {
+          if (teleopActions.length > 0 && teleopCycleCounter === 0) {
             alert("No successful teleop cycles were recorded. Possibly everything was missed?");
           }
           document.getElementById('warningText').style.display = "inline";
@@ -1234,6 +1161,9 @@ document.getElementById('predictBtn').addEventListener('click', ()=>{
   outputDiv.innerHTML=`
     Blue Alliance Predicted Score: <b>${blueScore.toFixed(1)}</b><br>
     Red Alliance Predicted Score: <b>${redScore.toFixed(1)}</b>`;
+  if (!dashboardConfig || !dashboardConfig.points) {
+    outputDiv.innerHTML += `<br>No point values are set for ${selectedGame}. Add a "points" block to dashboard/${selectedGame}.json.`;
+  }
 });
   </script>
 </body>
